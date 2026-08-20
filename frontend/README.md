@@ -1,5 +1,20 @@
 # Next.js Advanced Starter 🚀
 
+## Free4chat development
+
+The React/Next frontend uses Phoenix Channels for room state and Cloudflare
+Realtime signaling. Set the public Phoenix WebSocket endpoint before starting:
+
+```bash
+cp env.example .env.local
+yarn install --frozen-lockfile
+yarn dev
+```
+
+`NEXT_PUBLIC_API_SERVER_URL` must end in `/socket`, for example
+`wss://your-phoenix-host.example/socket`. Cloudflare App and TURN API tokens
+belong only in the Phoenix backend environment and must never be added here.
+
 An opinionated starter skeleton with advanced features for Next.js.
 
 Use Tailwind CSS, ESLint, Prettier & absolute imports instantly.

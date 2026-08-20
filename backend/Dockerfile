@@ -8,11 +8,7 @@ RUN \
   git \
   python3 \
   make \
-  cmake \
-  openssl-dev \ 
-  libsrtp-dev \
-  ffmpeg-dev \
-  clang-dev
+  openssl-dev
 
 ARG DASHBOARD_AUTH_USERNAME
 ENV DASHBOARD_AUTH_USERNAME=${DASHBOARD_AUTH_USERNAME}
@@ -55,9 +51,6 @@ RUN \
   apk add --no-cache \
   openssl \
   ncurses-libs \
-  libsrtp \
-  ffmpeg \
-  clang \ 
   curl
 
 WORKDIR /app
@@ -75,4 +68,3 @@ EXPOSE 4000
 HEALTHCHECK CMD curl --fail http://localhost:4000/api/healthcheck || exit 1  
 
 CMD ["bin/free4chat", "start"]
-

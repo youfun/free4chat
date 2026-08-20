@@ -15,7 +15,7 @@ export default function UserCard(user: UserInfo) {
     Store.muteSelf(user.room)
   }
   useEffect(() => {
-    if (user.audioStream !== null) {
+    if (user.audioStream && audioRef.current) {
       audioRef.current.srcObject = user.audioStream
     }
   }, [user.audioStream])

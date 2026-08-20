@@ -84,6 +84,7 @@ const store = {
     room.chat.sendTextMessage(text)
   },
   resetStore: () => {
+    state.rooms.forEach((room) => room.chat.leave())
     state = initialState
   },
 }

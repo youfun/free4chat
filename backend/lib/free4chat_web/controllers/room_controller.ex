@@ -3,10 +3,11 @@ defmodule Free4chatWeb.RoomController do
 
   def scrape(conn, %{"room_id" => id}) do
     response =
-      Membrane.TelemetryMetrics.Reporter.scrape(Free4chatReporter)
-      |> Map.get({:room_id, id})
-      |> inspect(pretty: true, limit: :infinity)
+      case :global.whereis_name(id) do
+        :undefined -> %{peers: 0, media_peers: 0}
+        room -> Free4chat.Room.stats(room)
+      end
 
-    text(conn, response)
+    json(conn, response)
   end
 end
