@@ -35,6 +35,7 @@ type MediaCallbacks = {
   onError: (error: Error) => void
   onLocalStream: (stream: MediaStream) => void
   onRemoteStream: (peerId: string, stream: MediaStream) => void
+  onReady: (sessionId: string) => Promise<void>
   onStatus: (status: RTCPeerConnectionState | "requesting-permission") => void
   renegotiate: (payload: {
     negotiationId: string
@@ -80,14 +81,15 @@ export class MediaClient {
 
     this.localStream = stream
     const peerConnection = new RTCPeerConnection({
-      iceServers: iceServers.length > 0 ? iceServers : DEFAULT_ICE_SERVERS,
+      iceServers:
+        iceServers.length > 0 ? iceServers : DEFAULT_ICE_SERVERS,
     })
     this.peerConnection = peerConnection
     this.callbacks.onLocalStream(stream)
 
     peerConnection.addEventListener("connectionstatechange", () => {
       this.callbacks.onStatus(peerConnection.connectionState)
-      if (peerConnection.connectionState === "failed") {
+      if (this.joinComplete && peerConnection.connectionState === "failed") {
         this.callbacks.onError(new Error("WebRTC connection failed"))
       }
     })
@@ -103,7 +105,6 @@ export class MediaClient {
 
     const offer = await peerConnection.createOffer()
     await peerConnection.setLocalDescription(offer)
-    await waitForIceGathering(peerConnection)
 
     return {
       sessionDescription: serializeDescription(peerConnection.localDescription),
@@ -127,6 +128,8 @@ export class MediaClient {
     this.sessionId = reply.sessionId
     this.registerTrackMappings(reply.tracks || [])
     await this.peerConnection.setRemoteDescription(reply.sessionDescription)
+    await waitForIceConnected(this.peerConnection)
+    await this.callbacks.onReady(reply.sessionId)
     this.joinComplete = true
 
     const offers = this.queuedRemoteOffers
@@ -189,7 +192,6 @@ export class MediaClient {
     await this.peerConnection.setRemoteDescription(offer.sessionDescription)
     const answer = await this.peerConnection.createAnswer()
     await this.peerConnection.setLocalDescription(answer)
-    await waitForIceGathering(this.peerConnection)
 
     await this.callbacks.renegotiate({
       negotiationId: offer.negotiationId,
@@ -226,32 +228,52 @@ export class MediaClient {
   }
 }
 
-function waitForIceGathering(peerConnection: RTCPeerConnection) {
-  if (peerConnection.iceGatheringState === "complete") return Promise.resolve()
+function waitForIceConnected(peerConnection: RTCPeerConnection) {
+  if (isIceConnected(peerConnection)) return Promise.resolve()
 
   return new Promise<void>((resolve, reject) => {
-    const timeout = window.setTimeout(() => {
-      cleanup()
-      reject(new Error("ICE gathering timed out"))
-    }, 15_000)
+    let settled = false
+
+    const finish = (error?: Error) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timeout)
+      peerConnection.removeEventListener(
+        "iceconnectionstatechange",
+        handleChange
+      )
+      peerConnection.removeEventListener("connectionstatechange", handleChange)
+      if (error) reject(error)
+      else resolve()
+    }
 
     const handleChange = () => {
-      if (peerConnection.iceGatheringState === "complete") {
-        cleanup()
-        resolve()
+      if (isIceConnected(peerConnection)) finish()
+      if (
+        peerConnection.iceConnectionState === "failed" ||
+        peerConnection.connectionState === "failed"
+      ) {
+        finish(new Error("WebRTC connection failed"))
       }
     }
 
-    const cleanup = () => {
-      window.clearTimeout(timeout)
-      peerConnection.removeEventListener(
-        "icegatheringstatechange",
-        handleChange
-      )
-    }
+    const timeout = window.setTimeout(() => {
+      if (isIceConnected(peerConnection)) finish()
+      else finish(new Error("WebRTC connection timed out"))
+    }, 8_000)
 
-    peerConnection.addEventListener("icegatheringstatechange", handleChange)
+    peerConnection.addEventListener("iceconnectionstatechange", handleChange)
+    peerConnection.addEventListener("connectionstatechange", handleChange)
+    handleChange()
   })
+}
+
+function isIceConnected(peerConnection: RTCPeerConnection) {
+  return (
+    peerConnection.iceConnectionState === "connected" ||
+    peerConnection.iceConnectionState === "completed" ||
+    peerConnection.connectionState === "connected"
+  )
 }
 
 function serializeDescription(

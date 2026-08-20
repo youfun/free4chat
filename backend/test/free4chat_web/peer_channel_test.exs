@@ -121,6 +121,8 @@ defmodule Free4chatWeb.PeerChannelTest do
 
     first_join = push(first_socket, "media:join", media_join_payload("first-offer"))
     assert_reply first_join, :ok, %{sessionId: "session-1"}
+    first_ready = push(first_socket, "media:ready", %{"sessionId" => "session-1"})
+    assert_reply first_ready, :ok, %{}
 
     {:ok, second_socket} = connect(Free4chatWeb.UserSocket, %{})
 
@@ -131,6 +133,8 @@ defmodule Free4chatWeb.PeerChannelTest do
 
     second_join = push(second_socket, "media:join", media_join_payload("second-offer"))
     assert_reply second_join, :ok, %{sessionId: "session-2"}
+    second_ready = push(second_socket, "media:ready", %{"sessionId" => "session-2"})
+    assert_reply second_ready, :ok, %{}
 
     assert_push "mediaRemoteOffer", %{
       negotiationId: negotiation_id,

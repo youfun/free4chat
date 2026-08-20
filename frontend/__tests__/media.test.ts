@@ -14,7 +14,8 @@ describe("MediaClient", () => {
   } as unknown as MediaStream
 
   class FakePeerConnection {
-    connectionState: RTCPeerConnectionState = "new"
+    connectionState: RTCPeerConnectionState = "connected"
+    iceConnectionState: RTCIceConnectionState = "connected"
     iceGatheringState: RTCIceGatheringState = "complete"
     localDescription: RTCSessionDescription | null = null
     remoteDescription: RTCSessionDescription | null = null
@@ -58,10 +59,12 @@ describe("MediaClient", () => {
     const renegotiate = jest.fn(async () => undefined)
     const onLocalStream = jest.fn()
 
+    const onReady = jest.fn(async () => undefined)
     const media = new MediaClient({
       onError: jest.fn(),
       onLocalStream,
       onRemoteStream: jest.fn(),
+      onReady,
       onStatus: jest.fn(),
       renegotiate,
     })
@@ -92,6 +95,7 @@ describe("MediaClient", () => {
       sessionId: "session-1",
       sessionDescription: { type: "answer", sdp: "server-answer" },
     })
+    expect(onReady).toHaveBeenCalledWith("session-1")
 
     media.acceptRemoteOffer({
       negotiationId: "negotiation-1",

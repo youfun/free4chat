@@ -10,10 +10,9 @@ defmodule Free4chatWeb.PeerChannel do
 
   require Logger
 
-  alias Free4chat.Cloudflare.Realtime.{Client, Error, Turn}
+  alias Free4chat.Cloudflare.Realtime.{Client, Error}
 
   @default_ice_servers [%{"urls" => "stun:stun.cloudflare.com:3478"}]
-  @turn_ttl_seconds 3_600
 
   @impl true
   def join("room:" <> room_id, %{"displayName" => name}, socket)
@@ -28,8 +27,10 @@ defmodule Free4chatWeb.PeerChannel do
         Phoenix.Socket.assign(socket, %{
           local_mids: [],
           media_operation: nil,
+          media_ready: false,
           name: name,
           peer_id: peer_id,
+          pending_published: [],
           pending_tracks: %{},
           remote_mids: %{},
           room_id: room_id,
@@ -38,7 +39,7 @@ defmodule Free4chatWeb.PeerChannel do
           sfu_client: client
         })
 
-      {:ok, %{peerId: peer_id, participants: participants, iceServers: browser_ice_servers()},
+      {:ok, %{peerId: peer_id, participants: participants, iceServers: @default_ice_servers},
        socket}
     else
       {:error, %Error{code: :not_configured}} ->
@@ -71,20 +72,12 @@ defmodule Free4chatWeb.PeerChannel do
          %{"sessionDescription" => answer} when is_map(answer) <- response do
       published_tracks = published_tracks(response, tracks)
 
-      existing_tracks =
-        Free4chat.Room.register_media(
-          socket.assigns.room_pid,
-          peer_id,
-          session_id,
-          published_tracks
-        )
-
       socket =
         socket
         |> assign(:session_id, session_id)
         |> assign(:local_mids, mids(response, tracks))
-        |> enqueue_tracks(existing_tracks)
-        |> maybe_start_subscription()
+        |> assign(:pending_published, published_tracks)
+        |> assign(:media_ready, false)
 
       {:reply,
        {:ok,
@@ -107,6 +100,33 @@ defmodule Free4chatWeb.PeerChannel do
 
   def handle_in("media:join", _payload, socket),
     do: {:reply, {:error, %{error: "invalid media join"}}, socket}
+
+  def handle_in("media:ready", %{"sessionId" => session_id}, socket)
+      when session_id == socket.assigns.session_id do
+    if socket.assigns.media_ready do
+      {:reply, {:ok, %{}}, socket}
+    else
+      existing_tracks =
+        Free4chat.Room.register_media(
+          socket.assigns.room_pid,
+          socket.assigns.peer_id,
+          session_id,
+          socket.assigns.pending_published
+        )
+
+      socket =
+        socket
+        |> assign(:media_ready, true)
+        |> assign(:pending_published, [])
+        |> enqueue_tracks(existing_tracks)
+        |> maybe_start_subscription()
+
+      {:reply, {:ok, %{}}, socket}
+    end
+  end
+
+  def handle_in("media:ready", _payload, socket),
+    do: {:reply, {:error, %{error: "invalid media session"}}, socket}
 
   def handle_in(
         "media:renegotiate",
@@ -148,6 +168,8 @@ defmodule Free4chatWeb.PeerChannel do
       Phoenix.Socket.assign(socket, %{
         local_mids: [],
         media_operation: nil,
+        media_ready: false,
+        pending_published: [],
         pending_tracks: %{},
         remote_mids: %{},
         session_id: nil
@@ -233,16 +255,6 @@ defmodule Free4chatWeb.PeerChannel do
     end
   end
 
-  defp browser_ice_servers do
-    with {:ok, turn} <- Turn.new(),
-         {:ok, ice_servers} <- Turn.generate_ice_servers(turn, @turn_ttl_seconds),
-         false <- ice_servers == [] do
-      ice_servers
-    else
-      _unavailable -> @default_ice_servers
-    end
-  end
-
   defp enqueue_tracks(socket, tracks) do
     pending =
       Enum.reduce(tracks, socket.assigns.pending_tracks, fn track, acc ->
@@ -259,6 +271,8 @@ defmodule Free4chatWeb.PeerChannel do
   end
 
   defp maybe_start_subscription(%{assigns: %{session_id: nil}} = socket), do: socket
+
+  defp maybe_start_subscription(%{assigns: %{media_ready: false}} = socket), do: socket
 
   defp maybe_start_subscription(%{assigns: %{media_operation: operation}} = socket)
        when operation != nil, do: socket

@@ -57,6 +57,10 @@ export class ChatService {
         onError: this.handleMediaError,
         onLocalStream: (stream) => this.attachStream(LOCAL_PEER_ID, stream),
         onRemoteStream: this.attachStream,
+        onReady: (sessionId) =>
+          this.phoenixChannelPushResult(
+            this.channel.push("media:ready", { sessionId })
+          ),
         onStatus: (_status) => undefined,
         renegotiate: (payload) =>
           this.phoenixChannelPushResult(
