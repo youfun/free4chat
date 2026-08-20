@@ -3,9 +3,11 @@ defmodule Free4chatWeb.RoomController do
 
   def scrape(conn, %{"room_id" => id}) do
     response =
-      Membrane.TelemetryMetrics.Reporter.scrape(Free4chatReporter)
-      |> Map.get({:room_id, id})
-      |> inspect(pretty: true, limit: :infinity)
+      case :global.whereis_name(id) do
+        :undefined -> %{error: "room not found"}
+        pid -> Free4chat.Room.stats(pid)
+      end
+      |> inspect(pretty: true)
 
     text(conn, response)
   end

@@ -1,8 +1,3 @@
-import {
-  MembraneWebRTC,
-  Peer,
-  SerializedMediaEvent,
-} from "@membraneframework/membrane-webrtc-js"
 import { Socket, Push } from "phoenix"
 import { Subject } from "rxjs"
 
@@ -15,19 +10,30 @@ import {
 import { UserInfo, Message } from "../common/types"
 import { gtagEvent, umamiEvent } from "../common/utils"
 
+const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }]
+
+type RemotePeer = {
+  peerId: string
+  name: string
+  muted: boolean
+}
+
 export class ChatService {
   private room: string
   private participants: UserInfo[] = []
   private messages: Message[] = []
 
   private localAudioStream: MediaStream | null = null
-  private localAudioTrackIds: string[] = []
+  private localTracksAdded = false
 
   private socket: Socket
-
-  private webrtc: MembraneWebRTC
   private webrtcSocketRefs: string[] = []
   private webrtcChannel
+
+  private pc: RTCPeerConnection | null = null
+  private streamToPeer = new Map<string, string>()
+  private pendingStreams = new Map<string, MediaStream>()
+  private offerQueue: Promise<void> = Promise.resolve()
 
   private subject: Subject<UserInfo[]>
   private messageSubject: Subject<Message[]>
@@ -40,87 +46,61 @@ export class ChatService {
     this.socket.connect()
     if (!this.socket.isConnected) {
       this.subject.error("cannot connect server!")
-      gtagEvent("Room", roomName, "Server", "NotConnect") // send gtag event
-      umamiEvent("Room", { type: "Server", message: "NotConnect" }) // send umami event
+      gtagEvent("Room", roomName, "Server", "NotConnect")
+      umamiEvent("Room", { type: "Server", message: "NotConnect" })
       return
     }
-    this.webrtcChannel = this.socket.channel(`room:` + roomName, {
-      isSimulcastOn: false, // audio not need simulcast
-    })
 
-    this.webrtcChannel.onError((e) => {
+    this.webrtcSocketRefs.push(this.socket.onError(this.leave))
+    this.webrtcSocketRefs.push(this.socket.onClose(this.leave))
+  }
+
+  private bindChannel = () => {
+    this.webrtcChannel.onError(() => {
       this.socketOff()
       this.subject.error("on error, please refresh the page!")
-      gtagEvent("Room", roomName, "Socket", "OnError") // send gtag event
-      umamiEvent("Room", { type: "Socket", message: "OnError" }) // send umami event
+      gtagEvent("Room", this.room, "Socket", "OnError")
+      umamiEvent("Room", { type: "Socket", message: "OnError" })
     })
 
     this.webrtcChannel.onClose(() => {
       this.socketOff()
       this.subject.error("on close, please refresh the page!")
-      gtagEvent("Room", roomName, "Socket", "OnClose") // send gtag event
-      umamiEvent("Room", { type: "Socket", message: "OnClose" }) // send umami event
+      gtagEvent("Room", this.room, "Socket", "OnClose")
+      umamiEvent("Room", { type: "Socket", message: "OnClose" })
     })
 
-    this.webrtcSocketRefs.push(this.socket.onError(this.leave))
-    this.webrtcSocketRefs.push(this.socket.onClose(this.leave))
-
-    this.webrtc = new MembraneWebRTC({
-      callbacks: {
-        onSendMediaEvent: (mediaEvent: SerializedMediaEvent) => {
-          this.webrtcChannel.push("mediaEvent", { data: mediaEvent })
-        },
-        onConnectionError: () => {
-          this.subject.error(
-            "Cannot connect to server, refresh the page and try again"
-          )
-          gtagEvent("Room", roomName, "Server", "NotConnect") // send gtag event
-          umamiEvent("Room", { type: "Server", message: "NotConnect" }) // send umami event
-        },
-        onJoinSuccess: (_peerId, peersInRoom) => {
-          this.localAudioStream?.getTracks().forEach((track) => {
-            const trackId = this.webrtc.addTrack(
-              track,
-              this.localAudioStream!,
-              {
-                active: true,
-              }
-            )
-            this.localAudioTrackIds.push(trackId)
-          })
-          peersInRoom.map((p) => {
-            this.addPeer(p)
-          })
-        },
-        onJoinError: (_metadata) => {
-          throw `Peer denied.`
-        },
-        onTrackReady: (ctx) => {
-          this.attachStream(ctx.peer.id, ctx.stream)
-          if (ctx.track?.kind === "audio") {
-            this.updateTrackStatus(ctx.peer.id, ctx.metadata.active)
-          }
-        },
-        onTrackAdded: (_ctx) => {},
-        onTrackRemoved: (_ctx) => {},
-        onTrackUpdated: (ctx) => {
-          if (ctx.track?.kind == "audio") {
-            this.updateTrackStatus(ctx.peer.id, ctx.metadata.active)
-          }
-        },
-        onPeerJoined: (peer) => {
-          this.addPeer(peer)
-        },
-        onPeerLeft: (peer) => {
-          this.removePeer(peer)
-        },
-        onPeerUpdated: (_ctx) => {},
-        onTrackEncodingChanged: (_ctx) => {},
-      },
+    this.webrtcChannel.on("sdp_offer", (payload: any) => {
+      this.offerQueue = this.offerQueue
+        .then(() => this.handleOffer(payload))
+        .catch((error) => {
+          console.error("Failed to apply SDP offer", error)
+          this.subject.error("WebRTC negotiation failed, refresh and try again")
+        })
     })
 
-    this.webrtcChannel.on("mediaEvent", (event: any) => {
-      this.webrtc.receiveMediaEvent(event.data)
+    this.webrtcChannel.on("ice_candidate", (payload: any) => {
+      if (!this.pc || !payload?.body) return
+      try {
+        this.pc.addIceCandidate(JSON.parse(payload.body))
+      } catch (error) {
+        console.error("Failed to add ICE candidate", error)
+      }
+    })
+
+    this.webrtcChannel.on("peer_joined", (peer: RemotePeer) => {
+      this.addPeer({
+        id: peer.peerId,
+        metadata: { displayName: peer.name, active: !peer.muted },
+      })
+    })
+
+    this.webrtcChannel.on("peer_left", (peer: RemotePeer) => {
+      this.removePeer({ id: peer.peerId })
+    })
+
+    this.webrtcChannel.on("peer_muted", (payload: { peerId: string; muted: boolean }) => {
+      this.updateTrackStatus(payload.peerId, !payload.muted)
     })
 
     this.webrtcChannel.on("textEvent", (event: any) => {
@@ -145,24 +125,85 @@ export class ChatService {
       })
     } catch (error) {
       console.error("Error while getting local audio stream", error)
-      gtagEvent("Room", this.room, nickName, "NoAudioStream") // send gtag event
+      gtagEvent("Room", this.room, nickName, "NoAudioStream")
       umamiEvent("Room", {
         type: "Client",
         message: "NoAudioStream",
         user: nickName,
         room: this.room,
-      }) // send umami event
+      })
     }
-    const localPeer: Peer = {
+
+    this.addPeer({
       id: LOCAL_PEER_ID,
       metadata: { displayName: nickName, active: true },
-      trackIdToMetadata: null,
-    }
-    this.addPeer(localPeer)
+    })
     this.attachStream(LOCAL_PEER_ID, this.localAudioStream)
-    await this.phoenixChannelPushResult(this.webrtcChannel.join())
 
-    this.webrtc.join({ displayName: nickName })
+    this.pc = this.createPeerConnection()
+    this.webrtcChannel = this.socket.channel(`room:` + this.room, {
+      displayName: nickName,
+    })
+    this.bindChannel()
+
+    const reply = await this.phoenixChannelPushResult(this.webrtcChannel.join())
+    ;(reply?.peers || []).forEach((peer: RemotePeer) => {
+      this.addPeer({
+        id: peer.peerId,
+        metadata: { displayName: peer.name, active: !peer.muted },
+      })
+    })
+  }
+
+  private createPeerConnection = () => {
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+
+    pc.onicecandidate = (event) => {
+      if (!event.candidate) return
+      this.webrtcChannel.push("ice_candidate", {
+        body: JSON.stringify(event.candidate),
+      })
+    }
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") {
+        this.subject.error("WebRTC connection failed, refresh and try again")
+      }
+    }
+
+    pc.ontrack = (event) => {
+      const stream = event.streams[0]
+      if (!stream) return
+      const peerId = this.streamToPeer.get(stream.id)
+      if (!peerId) {
+        console.warn("Unknown remote stream", stream.id)
+        return
+      }
+      this.attachStream(peerId, stream)
+    }
+
+    return pc
+  }
+
+  private handleOffer = async (payload: { body: string; streams?: { peerId: string; streamId: string }[] }) => {
+    if (!this.pc) return
+
+    ;(payload.streams || []).forEach((stream) => {
+      this.streamToPeer.set(stream.streamId, stream.peerId)
+    })
+
+    await this.pc.setRemoteDescription({ type: "offer", sdp: payload.body })
+
+    if (!this.localTracksAdded && this.localAudioStream) {
+      this.localAudioStream.getTracks().forEach((track) => {
+        this.pc!.addTrack(track, this.localAudioStream!)
+      })
+      this.localTracksAdded = true
+    }
+
+    const answer = await this.pc.createAnswer()
+    await this.pc.setLocalDescription(answer)
+    this.webrtcChannel.push("sdp_answer", { body: answer.sdp })
   }
 
   private updateParticipants = (users: UserInfo[]) => {
@@ -187,25 +228,21 @@ export class ChatService {
       name: this.getSelf().name,
       text: message,
     })
-    this.messageSubject.next([...this.messages]) // deep copy the array to make react to re-render when array updates
+    this.messageSubject.next([...this.messages])
   }
 
   public muteSelf = () => {
     const me = this.getSelf()
     if (me === null) return
-    // update local audio track status
     this.localAudioStream
-      .getAudioTracks()
+      ?.getAudioTracks()
       .forEach((track) => (track.enabled = !track.enabled))
-    // update local audio track status to server who will broadcast to all room user
-    this.localAudioTrackIds.forEach((track) => {
-      this.webrtc.updateTrackMetadata(track, { active: me.muteState })
-    })
-    // update local peer mute status
+    const muted = !me.muteState
+    this.webrtcChannel.push("mute", { muted })
     this.updateParticipants(
       this.participants.map((p) => {
         if (p.peerId === LOCAL_PEER_ID) {
-          p.muteState = !me.muteState
+          p.muteState = muted
         }
         return p
       })
@@ -223,6 +260,13 @@ export class ChatService {
   }
 
   private attachStream = (peerId: string, audio: MediaStream) => {
+    const exists = this.participants.some((p) => p.peerId === peerId)
+    if (!exists) {
+      this.pendingStreams.set(peerId, audio)
+      return
+    }
+
+    this.pendingStreams.delete(peerId)
     this.updateParticipants(
       this.participants.map((p) => {
         if (p.peerId === peerId) {
@@ -252,12 +296,13 @@ export class ChatService {
   }
 
   private leave = () => {
-    this.webrtc.leave() // notify webrtc engine leave
-    this.webrtcChannel.leave() // notify phoniex channel leave
-    this.socketOff() // close socket
+    this.pc?.close()
+    this.pc = null
+    this.webrtcChannel?.leave()
+    this.socketOff()
   }
 
-  private addPeer = (peer: Peer) => {
+  private addPeer = (peer: { id: string; metadata: { displayName: string; active?: boolean } }) => {
     const users = this.participants
     const findPeers = users.filter((u) => u.peerId === peer.id)
     if (findPeers.length === 0) {
@@ -265,12 +310,15 @@ export class ChatService {
         name: peer.metadata.displayName,
         peerId: peer.id,
         room: this.room,
+        muteState: peer.metadata.active === false,
+        audioStream: this.pendingStreams.get(peer.id) || null,
       })
+      this.pendingStreams.delete(peer.id)
     }
     this.updateParticipants(users)
   }
 
-  private removePeer = (peer: Peer) => {
+  private removePeer = (peer: { id: string }) => {
     this.updateParticipants(
       this.participants.filter((u) => u.peerId !== peer.id)
     )
@@ -281,9 +329,6 @@ export class ChatService {
       audio: true,
     })
 
-    // stop tracks
-    // in other case, next call to getUserMedia may fail
-    // or won't respect media constraints
     tmpVideoStream.getTracks().forEach((track) => track.stop())
   }
 

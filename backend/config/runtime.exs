@@ -1,76 +1,27 @@
 import Config
 
 defmodule ConfigParser do
-  def parse_integrated_turn_ip(ip) do
-    with {:ok, parsed_ip} <- ip |> to_charlist() |> :inet.parse_address() do
-      parsed_ip
-    else
-      _ ->
-        raise("""
-        Bad integrated TURN IP format. Expected IPv4, got: \
-        #{inspect(ip)}
-        """)
-    end
-  end
+  def parse_ice_port_range(nil), do: [0]
 
-  def parse_integrated_turn_port_range(range) do
-    with [str1, str2] <- String.split(range, "-"),
-         from when from in 0..65_535 <- String.to_integer(str1),
-         to when to in from..65_535//1 and from <= to <- String.to_integer(str2) do
-      {from, to}
+  def parse_ice_port_range(range) do
+    with [str1, str2] <- String.split(range, "-", parts: 2),
+         {from, ""} <- Integer.parse(str1),
+         {to, ""} <- Integer.parse(str2),
+         true <- from in 0..65_535 and to in from..65_535 do
+      from..to
     else
       _else ->
         raise("""
-        Bad INTEGRATED_TURN_PORT_RANGE enviroment variable value. Expected "from-to", where `from` and `to` \
+        Bad ICE_PORT_RANGE environment variable value. Expected "from-to", where `from` and `to` \
         are numbers between 0 and 65535 and `from` is not bigger than `to`, got: \
         #{inspect(range)}
         """)
     end
   end
-
-  def parse_port_number(nil, _var_name), do: nil
-
-  def parse_port_number(var_value, var_name) do
-    with {port, _sufix} when port in 1..65535 <- Integer.parse(var_value) do
-      port
-    else
-      _var ->
-        raise(
-          "Bad #{var_name} enviroment variable value. Expected valid port number, got: #{inspect(var_value)}"
-        )
-    end
-  end
-
-  def parse_metrics_scrape_interval(nil), do: nil
-
-  def parse_metrics_scrape_interval(interval) do
-    with {number, _sufix} when number >= 1 <- Integer.parse(interval) do
-      number
-    else
-      _var ->
-        raise "Bad METRICS_SCRAPE_INTERVAL enviroment variable value. Expected positive integer, got: #{interval}"
-    end
-  end
 end
 
 config :free4chat,
-  integrated_turn_ip:
-    System.get_env("INTEGRATED_TURN_IP", "127.0.0.1") |> ConfigParser.parse_integrated_turn_ip(),
-  integrated_turn_port_range:
-    System.get_env("INTEGRATED_TURN_PORT_RANGE", "50000-59999")
-    |> ConfigParser.parse_integrated_turn_port_range(),
-  integrated_tcp_turn_port:
-    System.get_env("INTEGRATED_TCP_TURN_PORT")
-    |> ConfigParser.parse_port_number("INTEGRATED_TCP_TURN_PORT"),
-  integrated_tls_turn_port:
-    System.get_env("INTEGRATED_TLS_TURN_PORT")
-    |> ConfigParser.parse_port_number("INTEGRATED_TLS_TURN_PORT"),
-  integrated_turn_pkey: System.get_env("INTEGRATED_TURN_PKEY"),
-  integrated_turn_cert: System.get_env("INTEGRATED_TURN_CERT"),
-  integrated_turn_domain: System.get_env("VIRTUAL_HOST"),
-  metrics_scrape_interval:
-    System.get_env("METRICS_SCRAPE_INTERVAL", "1")
-    |> ConfigParser.parse_metrics_scrape_interval()
+  ice_port_range: System.get_env("ICE_PORT_RANGE") |> ConfigParser.parse_ice_port_range()
 
 protocol = if System.get_env("USE_TLS") == "true", do: :https, else: :http
 
@@ -83,7 +34,14 @@ get_env = fn env, default ->
 end
 
 host = get_env.("VIRTUAL_HOST", "localhost")
-port = 4000
+port = String.to_integer(System.get_env("PORT", "4000"))
+
+bind_ip =
+  case System.get_env("BIND_IP", "0.0.0.0") do
+    "127.0.0.1" -> {127, 0, 0, 1}
+    "0.0.0.0" -> {0, 0, 0, 0}
+    _ -> {0, 0, 0, 0}
+  end
 
 args =
   if protocol == :https do
@@ -95,11 +53,28 @@ args =
   else
     []
   end
-  |> Keyword.merge(otp_app: :free4chat, port: port)
+  |> Keyword.merge(otp_app: :free4chat, port: port, ip: bind_ip)
+
+url_scheme = System.get_env("URL_SCHEME", if(protocol == :https, do: "https", else: "http"))
+
+url_port =
+  String.to_integer(System.get_env("URL_PORT", if(url_scheme == "https", do: "443", else: "80")))
+
+origin_hosts =
+  [host | String.split(System.get_env("CHECK_ORIGIN_HOSTS", ""), ",", trim: true)]
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+  |> Enum.uniq()
+
+check_origins =
+  Enum.flat_map(origin_hosts, fn origin_host ->
+    ["//" <> origin_host, "https://" <> origin_host, "http://" <> origin_host]
+  end)
 
 config :free4chat, Free4chatWeb.Endpoint, [
-  {:url, [host: host]},
-  {protocol, args}
+  {:url, [host: host, scheme: url_scheme, port: url_port]},
+  {protocol, args},
+  {:check_origin, check_origins}
 ]
 
 # config/runtime.exs is executed for all environments, including
@@ -138,56 +113,27 @@ if config_env() == :prod do
   config :free4chat, Free4chatWeb.Endpoint, secret_key_base: secret_key_base
 end
 
-otel_state = :local
+cluster_hosts =
+  System.get_env("LIBCLUSTER_HOSTS", "")
+  |> String.split(",", trim: true)
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+  |> Enum.map(&String.to_atom/1)
 
-config :opentelemetry, :resource,
-  service: [
-    name: "free4chat",
-    namespace: "free4chat"
-  ]
+cluster_topologies =
+  case cluster_hosts do
+    [] ->
+      []
 
-exporter =
-  case otel_state do
-    :local ->
-      {:otel_exporter_stdout, []}
-
-    :honeycomb ->
-      {:opentelemetry_exporter,
-       %{
-         endpoints: ["https://api.honeycomb.io:443"],
-         headers: [
-           {"x-honeycomb-dataset", "experiments"},
-           {"x-honeycomb-team", System.get_env("HONEYCOMB")}
-         ]
-       }}
-
-    :zipkin ->
-      {:opentelemetry_zipkin,
-       %{
-         address: ["http://localhost:9411/api/v2/spans"],
-         local_endpoint: %{service_name: "Free4chat"}
-       }}
-
-    _ ->
-      {}
+    hosts ->
+      [
+        free4chat: [
+          strategy: Cluster.Strategy.Epmd,
+          config: [hosts: hosts]
+        ]
+      ]
   end
 
-if otel_state != :purge,
-  do:
-    config(:opentelemetry,
-      processors: [
-        otel_batch_processor: %{
-          exporter: exporter
-        }
-      ]
-    )
-
 config :libcluster,
-  debug: true,
-  topologies: [
-    free4chat: [
-      strategy: Cluster.Strategy.Epmd,
-      # config: [hosts: [:"rtc1@172.26.8.68", :"rtc2@172.26.25.248"]]
-      config: [hosts: [:"rtc1@172.26.8.68"]]
-    ]
-  ]
+  debug: System.get_env("LIBCLUSTER_DEBUG") == "true",
+  topologies: cluster_topologies

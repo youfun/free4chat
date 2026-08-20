@@ -42,7 +42,7 @@ defmodule Free4chat.MixProject do
       {:gettext, "~> 0.26.2"},
       {:jason, "~> 1.4"},
       {:plug_cowboy, "~> 2.9"},
-      {:membrane_rtc_engine, "~> 0.15.0"},
+      {:ex_webrtc, "~> 0.17.0"},
       {:uuid, path: "vendor/uuid", override: true},
       {:libcluster, "~> 3.3.1"}
     ]

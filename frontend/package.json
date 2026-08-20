@@ -14,7 +14,6 @@
     "test-all": "yarn lint && yarn type-check && yarn test"
   },
   "dependencies": {
-    "@membraneframework/membrane-webrtc-js": "^0.1.2",
     "boring-avatars": "^1.7.0",
     "next": "12.1.1",
     "phoenix": "^1.6.13",
