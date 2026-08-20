@@ -21,8 +21,7 @@ defmodule Free4chatWeb.Router do
   # you can use Plug.BasicAuth to set up some basic authentication
   # as long as you are also using SSL (which you should anyway).
   pipeline :dashboard do
-    import Plug.BasicAuth
-    plug :basic_auth, username: System.fetch_env!("DASHBOARD_AUTH_USERNAME"), password: System.fetch_env!("DASHBOARD_AUTH_PASSWORD")
+    plug :dashboard_auth
   end
 
   if Mix.env() in [:dev, :prod] do
@@ -33,5 +32,12 @@ defmodule Free4chatWeb.Router do
 
       live_dashboard "/dashboard", metrics: Free4chatWeb.Telemetry
     end
+  end
+
+  defp dashboard_auth(conn, _opts) do
+    Plug.BasicAuth.basic_auth(conn,
+      username: System.fetch_env!("DASHBOARD_AUTH_USERNAME"),
+      password: System.fetch_env!("DASHBOARD_AUTH_PASSWORD")
+    )
   end
 end

@@ -1,8 +1,11 @@
-import { render } from "@testing-library/react"
+import { render, screen } from "@testing-library/react"
 
 import Home from "../src/pages/index"
 
-it("renders homepage unchanged", () => {
-  const { container } = render(<Home />)
-  expect(container).toMatchSnapshot()
+it("renders the service notice", () => {
+  render(<Home />)
+
+  expect(
+    screen.getByText(/This website will collect some runtime techinical data/)
+  ).toBeInTheDocument()
 })

@@ -3,12 +3,11 @@ import { render, screen } from "@testing-library/react"
 import Home from "../src/pages/index"
 
 describe("Home", () => {
-  it("cta opens github", () => {
+  it("renders the room join form", () => {
     render(<Home />)
 
-    expect(screen.getByText("Copy Template from GitHub")).toHaveAttribute(
-      "href",
-      "https://github.com/agcty/nextjs-advanced-starter"
-    )
+    expect(screen.getByLabelText("Room")).toBeInTheDocument()
+    expect(screen.getByLabelText("Nickname")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Go" })).toBeInTheDocument()
   })
 })

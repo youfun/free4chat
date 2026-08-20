@@ -19,10 +19,10 @@ defmodule Free4chatWeb do
 
   def controller do
     quote do
-      use Phoenix.Controller, namespace: Free4chatWeb
+      use Phoenix.Controller, formats: [json: "View"]
 
       import Plug.Conn
-      import Free4chatWeb.Gettext
+      use Gettext, backend: Free4chatWeb.Gettext
       alias Free4chatWeb.Router.Helpers, as: Routes
     end
   end
@@ -54,7 +54,7 @@ defmodule Free4chatWeb do
   def channel do
     quote do
       use Phoenix.Channel
-      import Free4chatWeb.Gettext
+      use Gettext, backend: Free4chatWeb.Gettext
     end
   end
 
@@ -64,7 +64,7 @@ defmodule Free4chatWeb do
       import Phoenix.View
 
       import Free4chatWeb.ErrorHelpers
-      import Free4chatWeb.Gettext
+      use Gettext, backend: Free4chatWeb.Gettext
       alias Free4chatWeb.Router.Helpers, as: Routes
     end
   end

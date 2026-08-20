@@ -9,7 +9,6 @@ defmodule Free4chat.Room do
   alias Membrane.RTC.Engine
   alias Membrane.RTC.Engine.Endpoint.WebRTC
   alias Membrane.RTC.Engine.Endpoint.WebRTC.SimulcastConfig
-  alias Membrane.RTC.Engine.MediaEvent
   alias Membrane.RTC.Engine.Message
   alias Membrane.WebRTC.Extension.{Mid, Rid, TWCC}
 
@@ -62,8 +61,7 @@ defmodule Free4chat.Room do
 
     network_options = [
       integrated_turn_options: integrated_turn_options,
-      integrated_turn_domain:
-        Application.fetch_env!(:free4chat, :integrated_turn_domain),
+      integrated_turn_domain: Application.fetch_env!(:free4chat, :integrated_turn_domain),
       dtls_pkey: Application.get_env(:free4chat, :dtls_pkey),
       dtls_cert: Application.get_env(:free4chat, :dtls_cert)
     ]
@@ -88,80 +86,26 @@ defmodule Free4chat.Room do
     state = put_in(state, [:peer_channels, peer_id], peer_channel_pid)
     send(peer_channel_pid, {:simulcast_config, state.simulcast?})
     Process.monitor(peer_channel_pid)
+    endpoint = webrtc_endpoint(state, peer_id)
+
+    :ok =
+      Engine.add_endpoint(state.rtc_engine, endpoint,
+        id: peer_id,
+        node: node(peer_channel_pid)
+      )
+
     {:noreply, state}
   end
 
   @impl true
-  def handle_info(%Message.MediaEvent{to: :broadcast, data: data}, state) do
-    for {_peer_id, pid} <- state.peer_channels, do: send(pid, {:media_event, data})
-
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_info(%Message.MediaEvent{to: to, data: data}, state) do
-    if state.peer_channels[to] != nil do
-      send(state.peer_channels[to], {:media_event, data})
+  def handle_info(
+        %Message.EndpointMessage{endpoint_id: endpoint_id, message: {:media_event, data}},
+        state
+      ) do
+    if state.peer_channels[endpoint_id] != nil do
+      send(state.peer_channels[endpoint_id], {:media_event, data})
     end
 
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_info(%Message.NewPeer{rtc_engine: rtc_engine, peer: peer}, state) do
-    Membrane.Logger.info("New peer: #{inspect(peer)}. Accepting.")
-    peer_channel_pid = Map.get(state.peer_channels, peer.id)
-    peer_node = node(peer_channel_pid)
-
-    handshake_opts =
-      if state.network_options[:dtls_pkey] &&
-           state.network_options[:dtls_cert] do
-        [
-          client_mode: false,
-          dtls_srtp: true,
-          pkey: state.network_options[:dtls_pkey],
-          cert: state.network_options[:dtls_cert]
-        ]
-      else
-        [
-          client_mode: false,
-          dtls_srtp: true
-        ]
-      end
-
-    webrtc_extensions =
-      if state.simulcast? do
-        [Mid, Rid, TWCC]
-      else
-        [TWCC]
-      end
-
-    endpoint = %WebRTC{
-      rtc_engine: rtc_engine,
-      ice_name: peer.id,
-      owner: self(),
-      integrated_turn_options: state.network_options[:integrated_turn_options],
-      integrated_turn_domain: state.network_options[:integrated_turn_domain],
-      handshake_opts: handshake_opts,
-      log_metadata: [peer_id: peer.id],
-      trace_context: state.trace_ctx,
-      webrtc_extensions: webrtc_extensions,
-      simulcast_config: %SimulcastConfig{
-        enabled: state.simulcast?,
-        default_encoding: fn _track -> "m" end
-      },
-      peer_metadata: peer.metadata
-    }
-
-    Engine.accept_peer(rtc_engine, peer.id)
-    :ok = Engine.add_endpoint(rtc_engine, endpoint, peer_id: peer.id, node: peer_node)
-
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_info(%Message.PeerLeft{peer: peer}, state) do
-    Membrane.Logger.info("Peer #{inspect(peer.id)} left RTC Engine")
     {:noreply, state}
   end
 
@@ -171,7 +115,7 @@ defmodule Free4chat.Room do
     peer_channel = state.peer_channels[endpoint_id]
 
     error_message = "WebRTC endpoint has crashed, please refresh the page to reconnect"
-    data = MediaEvent.create_error_event(error_message)
+    data = Jason.encode!(%{type: "error", data: %{message: error_message}})
     send(peer_channel, {:media_event, data})
 
     {:noreply, state}
@@ -179,18 +123,19 @@ defmodule Free4chat.Room do
 
   # media_event coming from client
   @impl true
-  def handle_info({:media_event, _from, _event} = msg, state) do
-    Engine.receive_media_event(state.rtc_engine, msg)
+  def handle_info({:media_event, from, event}, state) do
+    Engine.message_endpoint(state.rtc_engine, from, {:media_event, event})
     {:noreply, state}
   end
 
   @impl true
-  def handle_info({:text_event, from, event} = msg, state) do
+  def handle_info({:text_event, from, event}, state) do
     for {peer_id, pid} <- state.peer_channels do
       if peer_id != from do
-        send(pid, {:text_event, %{"peerId": from, "text": event}})
+        send(pid, {:text_event, %{peerId: from, text: event}})
       end
     end
+
     {:noreply, state}
   end
 
@@ -206,13 +151,48 @@ defmodule Free4chat.Room do
         state.peer_channels
         |> Enum.find(fn {_peer_id, peer_channel_pid} -> peer_channel_pid == pid end)
 
-      Engine.remove_peer(state.rtc_engine, peer_id)
+      Engine.remove_endpoint(state.rtc_engine, peer_id)
       {_elem, state} = pop_in(state, [:peer_channels, peer_id])
 
       if state.peer_channels == %{}, do: Engine.terminate(state.rtc_engine)
 
       {:noreply, state}
     end
+  end
+
+  defp webrtc_endpoint(state, peer_id) do
+    handshake_opts =
+      if state.network_options[:dtls_pkey] && state.network_options[:dtls_cert] do
+        [
+          client_mode: false,
+          dtls_srtp: true,
+          pkey: state.network_options[:dtls_pkey],
+          cert: state.network_options[:dtls_cert]
+        ]
+      else
+        [
+          client_mode: false,
+          dtls_srtp: true
+        ]
+      end
+
+    webrtc_extensions = if state.simulcast?, do: [Mid, Rid, TWCC], else: [TWCC]
+
+    %WebRTC{
+      rtc_engine: state.rtc_engine,
+      ice_name: peer_id,
+      owner: self(),
+      integrated_turn_options: state.network_options[:integrated_turn_options],
+      integrated_turn_domain: state.network_options[:integrated_turn_domain],
+      handshake_opts: handshake_opts,
+      log_metadata: [peer_id: peer_id],
+      trace_context: state.trace_ctx,
+      webrtc_extensions: webrtc_extensions,
+      simulcast_config: %SimulcastConfig{
+        enabled: state.simulcast?,
+        initial_target_variant: fn _track -> :medium end
+      }
+    }
   end
 
   defp tracing_metadata(),

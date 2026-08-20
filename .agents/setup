@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OTP_VERSION="29.0.5"
+OTP_PACKAGE="erlang-29"
+OTP_DEB="erlang-${OTP_VERSION}-debian12-amd64.deb"
+OTP_URL="https://github.com/benoitc/erlang-dist/releases/download/OTP-${OTP_VERSION}/${OTP_DEB}"
+OTP_SHA256="3de8f93f31b6ddb5fc5b56faaf4f4f892b605d41ec2e8087587fcb9ba75e2225"
+OTP_VERSION_FILE="/usr/local/lib/erlang/releases/29/OTP_VERSION"
+
+otp_installed() {
+  [[ -f "${OTP_VERSION_FILE}" ]] &&
+    [[ "$(<"${OTP_VERSION_FILE}")" == "${OTP_VERSION}" ]] &&
+    [[ "$(dpkg-query -W -f='${Version}' "${OTP_PACKAGE}" 2>/dev/null || true)" == "${OTP_VERSION}" ]]
+}
+
+if [[ "$(dpkg --print-architecture)" != "amd64" ]]; then
+  echo "Unsupported architecture: this setup currently supports Debian 12 amd64 only." >&2
+  exit 1
+fi
+
+sudo apt-get update
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  build-essential \
+  ca-certificates \
+  clang \
+  clang-format \
+  cmake \
+  curl \
+  git \
+  libavcodec-dev \
+  libavformat-dev \
+  libavutil-dev \
+  libsrtp2-dev \
+  libssl-dev \
+  pkg-config
+
+if otp_installed; then
+  echo "Erlang/OTP ${OTP_VERSION} is already installed; skipping download."
+else
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "${tmp_dir}"' EXIT
+  curl --fail --location --silent --show-error "${OTP_URL}" --output "${tmp_dir}/${OTP_DEB}"
+  (
+    cd "${tmp_dir}"
+    echo "${OTP_SHA256}  ${OTP_DEB}" | sha256sum -c -
+  )
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${tmp_dir}/${OTP_DEB}"
+  rm -rf "${tmp_dir}"
+  trap - EXIT
+fi
+
+if ! otp_installed; then
+  echo "Erlang/OTP ${OTP_VERSION} package verification failed." >&2
+  exit 1
+fi
+
+command -v erl >/dev/null
+erl -noshell -eval 'io:format("~p~n", [application:ensure_all_started(crypto)]), halt().'
+
+if ! command -v mise >/dev/null; then
+  curl --fail --location --silent --show-error https://mise.run | sh
+fi
+export PATH="${HOME}/.local/bin:${PATH}"
+
+mise install
+eval "$(mise activate bash)"
+
+mix local.hex --force
+mix local.rebar --force
+(
+  cd backend
+  mix setup
+)
+
+if command -v yarn >/dev/null; then
+  (
+    cd frontend
+    yarn install --frozen-lockfile
+  )
+fi

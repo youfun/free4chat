@@ -5,9 +5,10 @@ defmodule Free4chat.MixProject do
     [
       app: :free4chat,
       version: "0.1.0",
-      elixir: "~> 1.14",
+      elixir: "~> 1.20",
       elixirc_paths: elixirc_paths(Mix.env()),
       compilers: Mix.compilers(),
+      listeners: [Phoenix.CodeReloader],
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
       deps: deps()
@@ -33,16 +34,16 @@ defmodule Free4chat.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      {:phoenix, "~> 1.6.13"},
-      {:phoenix_live_dashboard, "~> 0.6"},
+      {:phoenix, "~> 1.8.11"},
+      {:phoenix_live_dashboard, "~> 0.8.7"},
+      {:phoenix_view, "~> 2.0"},
       {:telemetry_metrics, "~> 0.6"},
       {:telemetry_poller, "~> 1.0"},
-      {:gettext, "~> 0.18"},
-      {:jason, "~> 1.2"},
-      {:plug_cowboy, "~> 2.5"},
-      {:membrane_rtc_engine, github: "membraneframework/membrane_rtc_engine", override: true},
-      {:uuid, "~> 1.1"},
-      {:cowlib, "~> 2.11.0", override: true},
+      {:gettext, "~> 0.26.2"},
+      {:jason, "~> 1.4"},
+      {:plug_cowboy, "~> 2.9"},
+      {:membrane_rtc_engine, "~> 0.15.0"},
+      {:uuid, path: "vendor/uuid", override: true},
       {:libcluster, "~> 3.3.1"}
     ]
   end

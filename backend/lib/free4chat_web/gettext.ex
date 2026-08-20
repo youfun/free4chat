@@ -20,5 +20,5 @@ defmodule Free4chatWeb.Gettext do
 
   See the [Gettext Docs](https://hexdocs.pm/gettext) for detailed usage.
   """
-  use Gettext, otp_app: :free4chat
+  use Gettext.Backend, otp_app: :free4chat
 end

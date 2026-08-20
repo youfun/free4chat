@@ -20,7 +20,7 @@ defmodule Free4chat.Application do
       # Start the Telemetry supervisor
       Free4chatWeb.Telemetry,
       {Membrane.TelemetryMetrics.Reporter,
-         [metrics: Membrane.RTC.Engine.Metrics.metrics(), name: Free4chatReporter]},
+       [metrics: Membrane.RTC.Engine.Metrics.metrics(), name: Free4chatReporter]},
       # Start the PubSub system
       {Phoenix.PubSub, name: Free4chat.PubSub},
       {Registry, keys: :unique, name: Free4chat.Room.Registry},
@@ -60,7 +60,7 @@ defmodule Free4chat.Application do
 
       Application.put_env(:free4chat, :integrated_turn_cert_pkey, @cert_file_path)
     else
-      Membrane.Logger.warn("""
+      Membrane.Logger.warning("""
       Integrated TURN certificate or private key path not specified.
       Integrated TURN will not handle TLS connections.
       """)
