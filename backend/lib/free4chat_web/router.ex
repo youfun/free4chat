@@ -13,6 +13,12 @@ defmodule Free4chatWeb.Router do
     get("/healthcheck", PageController, :healthcheck)
   end
 
+  scope "/", Free4chatWeb do
+    pipe_through :api
+
+    get("/", PageController, :index)
+  end
+
   # Enables LiveDashboard only for development
   #
   # If you want to use the LiveDashboard in production, you should put

@@ -47,5 +47,7 @@ config :logger, level: :info
 #       force_ssl: [hsts: true]
 #
 # Check `Plug.SSL` for all available options in `force_ssl`.
+# Origin checks are assembled at runtime from VIRTUAL_HOST and CHECK_ORIGIN_HOSTS.
+# Keep a safe compile-time default for local mix release smoke tests.
 config :free4chat, Free4chatWeb.Endpoint,
-  check_origin: ["//*.free4.chat"]
+  check_origin: ["//localhost"]

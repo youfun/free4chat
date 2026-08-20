@@ -63,7 +63,14 @@ get_env = fn env, default ->
 end
 
 host = get_env.("VIRTUAL_HOST", "localhost")
-port = 4000
+port = String.to_integer(System.get_env("PORT", "4000"))
+
+bind_ip =
+  case System.get_env("BIND_IP", "0.0.0.0") do
+    "127.0.0.1" -> {127, 0, 0, 1}
+    "0.0.0.0" -> {0, 0, 0, 0}
+    _ -> {0, 0, 0, 0}
+  end
 
 args =
   if protocol == :https do
@@ -75,11 +82,26 @@ args =
   else
     []
   end
-  |> Keyword.merge(otp_app: :free4chat, port: port)
+  |> Keyword.merge(otp_app: :free4chat, port: port, ip: bind_ip)
+
+url_scheme = System.get_env("URL_SCHEME", if(protocol == :https, do: "https", else: "http"))
+url_port = String.to_integer(System.get_env("URL_PORT", if(url_scheme == "https", do: "443", else: "80")))
+
+origin_hosts =
+  [host | String.split(System.get_env("CHECK_ORIGIN_HOSTS", ""), ",", trim: true)]
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+  |> Enum.uniq()
+
+check_origins =
+  Enum.flat_map(origin_hosts, fn origin_host ->
+    ["//" <> origin_host, "https://" <> origin_host, "http://" <> origin_host]
+  end)
 
 config :free4chat, Free4chatWeb.Endpoint, [
-  {:url, [host: host]},
-  {protocol, args}
+  {:url, [host: host, scheme: url_scheme, port: url_port]},
+  {protocol, args},
+  {:check_origin, check_origins}
 ]
 
 # config/runtime.exs is executed for all environments, including
@@ -118,12 +140,27 @@ if config_env() == :prod do
   config :free4chat, Free4chatWeb.Endpoint, secret_key_base: secret_key_base
 end
 
+cluster_hosts =
+  System.get_env("LIBCLUSTER_HOSTS", "")
+  |> String.split(",", trim: true)
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+  |> Enum.map(&String.to_atom/1)
+
+cluster_topologies =
+  case cluster_hosts do
+    [] ->
+      []
+
+    hosts ->
+      [
+        free4chat: [
+          strategy: Cluster.Strategy.Epmd,
+          config: [hosts: hosts]
+        ]
+      ]
+  end
+
 config :libcluster,
-  debug: true,
-  topologies: [
-    free4chat: [
-      strategy: Cluster.Strategy.Epmd,
-      # config: [hosts: [:"rtc1@172.26.8.68", :"rtc2@172.26.25.248"]]
-      config: [hosts: [:"rtc1@172.26.8.68"]]
-    ]
-  ]
+  debug: System.get_env("LIBCLUSTER_DEBUG") == "true",
+  topologies: cluster_topologies

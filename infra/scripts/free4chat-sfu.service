@@ -1,0 +1,21 @@
+[Unit]
+Description=free4chat Phoenix Cloudflare SFU
+After=network.target
+
+[Service]
+Type=exec
+WorkingDirectory=/opt/free4chat-sfu/current
+EnvironmentFile=/opt/free4chat-sfu/sfu.env
+Environment=HOME=/root
+Environment=PHX_SERVER=true
+Environment=MIX_ENV=prod
+Environment=LANG=en_US.UTF-8
+ExecStart=/opt/free4chat-sfu/current/bin/server
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

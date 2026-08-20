@@ -81,3 +81,29 @@ flyctl deploy --build-arg DASHBOARD_AUTH_USERNAME=admin --build-arg DASHBOARD_AU
 ## Deploy frontend app
 
 Use [Vercel](vercel.com) to deploy the frontend app.
+
+## Caddy + systemd SFU test host
+
+This path is for a shared Debian host that already runs Caddy. Phoenix binds
+`127.0.0.1:4010` and does not reuse `4002`, `5002`, or `3080`.
+
+1. Point `chat.tone.pp.ua` and `chat-api.tone.pp.ua` at the host.
+2. Build artifacts on a machine with Elixir/OTP 29 and yarn:
+
+```bash
+API_HOST=chat-api.tone.pp.ua ./infra/scripts/build-sfu.sh
+```
+
+3. Copy `infra/scripts/env.sfu.example` to the host as
+   `/opt/free4chat-sfu/sfu.env` (mode `600`) and fill the Cloudflare App
+   credentials plus `SECRET_KEY_BASE`.
+4. Deploy:
+
+```bash
+REMOTE_USER=root REMOTE_HOST=<host> SSH_KEY=~/.ssh/id_ed25519 \
+  ./infra/scripts/deploy-sfu.sh
+```
+
+Open `https://chat.tone.pp.ua` for the UI. `https://chat-api.tone.pp.ua` is
+only the Phoenix socket/API host. The Caddy site file must be `0644`; Caddy
+runs as user `caddy` and will fail to reload on `0600`.

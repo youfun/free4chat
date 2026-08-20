@@ -1,0 +1,25 @@
+# Install as /etc/caddy/sites-enabled/free4chat-sfu.caddy
+# Must be world-readable (0644). Caddy runs as user caddy.
+# Do not reuse 4002, 5002, or 3080 — those belong to other services.
+
+chat.tone.pp.ua {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	root * /var/www/free4chat-sfu/current
+	try_files {path} /index.html
+	file_server
+}
+
+chat-api.tone.pp.ua {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:4010 {
+		header_up X-Real-IP {remote_host}
+		transport http {
+			read_timeout 20m
+			write_timeout 20m
+		}
+	}
+}
