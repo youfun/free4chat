@@ -63,7 +63,6 @@ defmodule Free4chat.Peer do
       )
 
     Process.monitor(pc)
-    Process.link(channel)
 
     state = %{
       channel: channel,
@@ -168,7 +167,7 @@ defmodule Free4chat.Peer do
 
   def handle_info({:ex_webrtc, pc, {:connection_state_change, :failed}}, %{pc: pc} = state) do
     Logger.warning("ICE failed for peer #{state.peer_id}")
-    {:stop, {:shutdown, :ice_connection_failed}, state}
+    {:noreply, state}
   end
 
   def handle_info({:ex_webrtc, pc, {:track, track}}, %{pc: pc} = state) do

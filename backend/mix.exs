@@ -35,6 +35,8 @@ defmodule Free4chat.MixProject do
   defp deps do
     [
       {:phoenix, "~> 1.8.11"},
+      {:phoenix_html, "~> 4.3"},
+      {:phoenix_live_view, "~> 1.2"},
       {:phoenix_live_dashboard, "~> 0.8.7"},
       {:phoenix_view, "~> 2.0"},
       {:telemetry_metrics, "~> 0.6"},
@@ -44,7 +46,9 @@ defmodule Free4chat.MixProject do
       {:plug_cowboy, "~> 2.9"},
       {:ex_webrtc, "~> 0.17.0"},
       {:uuid, path: "vendor/uuid", override: true},
-      {:libcluster, "~> 3.3.1"}
+      {:libcluster, "~> 3.3.1"},
+      {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
+      {:lazy_html, ">= 0.1.0", only: :test}
     ]
   end
 
@@ -56,7 +60,10 @@ defmodule Free4chat.MixProject do
   # See the documentation for `Mix` for more info on aliases.
   defp aliases do
     [
-      setup: ["deps.get"]
+      setup: ["deps.get", "assets.setup", "assets.build"],
+      "assets.setup": ["esbuild.install --if-missing"],
+      "assets.build": ["esbuild free4chat"],
+      "assets.deploy": ["esbuild free4chat --minify", "phx.digest"]
     ]
   end
 end

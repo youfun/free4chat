@@ -10,9 +10,21 @@ import Config
 # Configures the endpoint
 config :free4chat, Free4chatWeb.Endpoint,
   url: [host: "localhost"],
-  render_errors: [view: Free4chatWeb.ErrorView, accepts: ~w(json), layout: false],
+  render_errors: [
+    formats: [html: Free4chatWeb.ErrorHTML, json: Free4chatWeb.ErrorView],
+    layout: false
+  ],
   pubsub_server: Free4chat.PubSub,
   live_view: [signing_salt: "PwVJ7akS"]
+
+config :esbuild,
+  version: "0.25.4",
+  free4chat: [
+    args:
+      ~w(js/app.js --bundle --target=es2017 --outdir=../priv/static/assets --external:/fonts/* --external:/images/*),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
+  ]
 
 # Configures Elixir's Logger
 config :logger, :console,

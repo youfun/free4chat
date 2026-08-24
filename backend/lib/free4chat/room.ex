@@ -41,8 +41,11 @@ defmodule Free4chat.Room do
 
   @impl true
   def handle_call({:add_peer, channel, peer_id, name}, _from, state) do
-    ready_peers = ready_public_peers(state)
-    ready_ids = Enum.map(ready_peers, & &1.peerId)
+    present_peers = Enum.map(state.peers, fn {_id, peer} -> public_peer(peer) end)
+    ready_ids =
+      state.peers
+      |> Enum.filter(fn {_id, peer} -> peer.ready end)
+      |> Enum.map(&elem(&1, 0))
 
     opts = [
       channel: channel,
@@ -65,7 +68,9 @@ defmodule Free4chat.Room do
           ready: false
         }
 
-        {:reply, {:ok, peer_id, ready_peers}, put_in(state, [:peers, peer_id], peer)}
+        state = put_in(state, [:peers, peer_id], peer)
+        broadcast(state, peer_id, {:peer_joined, public_peer(peer)})
+        {:reply, {:ok, peer_id, present_peers}, state}
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -89,7 +94,6 @@ defmodule Free4chat.Room do
       peer ->
         state = put_in(state, [:peers, peer_id], %{peer | ready: true})
         notify_peers(state, peer_id, {:peer_added, peer_id})
-        broadcast(state, peer_id, {:peer_joined, public_peer(%{peer | ready: true})})
         {:noreply, state}
     end
   end
@@ -116,30 +120,24 @@ defmodule Free4chat.Room do
            peer.channel == pid or peer.peer_pid == pid
          end) do
       {peer_id, peer} ->
-        _ = PeerSupervisor.terminate_peer(peer_id)
+        channel_gone? = pid == peer.channel
 
-        if Process.alive?(peer.channel) and pid != peer.channel do
-          Process.exit(peer.channel, :shutdown)
-        end
-
-        state = update_in(state, [:peers], &Map.delete(&1, peer_id))
-
-        if peer.ready do
+        if channel_gone? do
+          _ = PeerSupervisor.terminate_peer(peer_id)
+          state = update_in(state, [:peers], &Map.delete(&1, peer_id))
           notify_peers(state, peer_id, {:peer_removed, peer_id})
           broadcast(state, peer_id, {:peer_left, public_peer(peer)})
+          {:noreply, state}
+        else
+          # ICE/media process died; keep the LiveView occupant in the roster.
+          state = put_in(state, [:peers, peer_id], %{peer | ready: false, peer_pid: nil})
+          notify_peers(state, peer_id, {:peer_removed, peer_id})
+          {:noreply, state}
         end
-
-        {:noreply, state}
 
       nil ->
         {:noreply, state}
     end
-  end
-
-  defp ready_public_peers(state) do
-    state.peers
-    |> Enum.filter(fn {_id, peer} -> peer.ready end)
-    |> Enum.map(fn {_id, peer} -> public_peer(peer) end)
   end
 
   defp public_peer(peer), do: %{peerId: peer.id, name: peer.name, muted: peer.muted}

@@ -14,7 +14,9 @@ config :free4chat, Free4chatWeb.Endpoint,
   code_reloader: true,
   debug_errors: true,
   secret_key_base: "ok2LI8mj43UdN4Z4/DJDhTqC+Hoi570At8aKiXePLZ6dfppxfmH9BpA4UGZioHP3",
-  watchers: []
+  watchers: [
+    esbuild: {Esbuild, :install_and_run, [:free4chat, ~w(--sourcemap=inline --watch)]}
+  ]
 
 # ## SSL Support
 #

@@ -44,10 +44,38 @@ defmodule Free4chatWeb do
 
   def router do
     quote do
-      use Phoenix.Router
+      use Phoenix.Router, helpers: false
 
       import Plug.Conn
       import Phoenix.Controller
+      import Phoenix.LiveView.Router
+    end
+  end
+
+  def html do
+    quote do
+      use Phoenix.Component
+
+      import Phoenix.Controller,
+        only: [get_csrf_token: 0, view_module: 1, view_template: 1]
+
+      unquote(html_helpers())
+    end
+  end
+
+  def live_view do
+    quote do
+      use Phoenix.LiveView,
+        layout: {Free4chatWeb.Layouts, :app}
+
+      unquote(html_helpers())
+    end
+  end
+
+  def live_component do
+    quote do
+      use Phoenix.LiveComponent
+      unquote(html_helpers())
     end
   end
 
@@ -60,12 +88,23 @@ defmodule Free4chatWeb do
 
   defp view_helpers do
     quote do
-      # Import basic rendering functionality (render, render_layout, etc)
       import Phoenix.View
-
       import Free4chatWeb.ErrorHelpers
       use Gettext, backend: Free4chatWeb.Gettext
       alias Free4chatWeb.Router.Helpers, as: Routes
+    end
+  end
+
+  defp html_helpers do
+    quote do
+      import Phoenix.HTML
+      alias Phoenix.LiveView.JS
+      use Gettext, backend: Free4chatWeb.Gettext
+
+      use Phoenix.VerifiedRoutes,
+        endpoint: Free4chatWeb.Endpoint,
+        router: Free4chatWeb.Router,
+        statics: Free4chatWeb.static_paths()
     end
   end
 
@@ -75,4 +114,6 @@ defmodule Free4chatWeb do
   defmacro __using__(which) when is_atom(which) do
     apply(__MODULE__, which, [])
   end
+
+  def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
 end

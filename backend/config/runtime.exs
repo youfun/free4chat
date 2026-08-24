@@ -67,9 +67,18 @@ origin_hosts =
   |> Enum.uniq()
 
 check_origins =
-  Enum.flat_map(origin_hosts, fn origin_host ->
-    ["//" <> origin_host, "https://" <> origin_host, "http://" <> origin_host]
-  end)
+  cond do
+    System.get_env("CHECK_ORIGIN") == "false" ->
+      false
+
+    config_env() != :prod and System.get_env("CHECK_ORIGIN_HOSTS", "") == "" ->
+      false
+
+    true ->
+      Enum.flat_map(origin_hosts, fn origin_host ->
+        ["//" <> origin_host, "https://" <> origin_host, "http://" <> origin_host]
+      end)
+  end
 
 config :free4chat, Free4chatWeb.Endpoint, [
   {:url, [host: host, scheme: url_scheme, port: url_port]},
